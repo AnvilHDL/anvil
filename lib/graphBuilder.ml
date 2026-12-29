@@ -866,14 +866,15 @@ and construct_graphIR (graph : event_graph) (ci : cunit_info)
             inner_dtype idx |> (function Some x -> x | None -> bad_index ci inner_dtype idx e.span) in
           let total_offset_le = MaybeConst.add (binop_td_const e.span Add) (_binop_td_td e.span Add) offset_le inner_le_nd in
           let off_i = MaybeConst.map_off total_offset_le in
-          let (off, le') = if off_i < 0 then (dynamic_index_warning reg_ident e.span; (0, len)) else (off_i, len) in
-          let (wire', w') = WireCollection.add_slice graph.thread_id w (MaybeConst.map (fun td -> unwrap_or_err "Invalid indexing in lvalue" e.span td.ld.w) total_offset_le) le' graph.wires in
+          (* A run-time index borrows the whole register. *)
+          let (off, borrow_len) = if off_i < 0 then (dynamic_index_warning reg_ident e.span; (0, le)) else (off_i, len) in
+          let (wire', w') = WireCollection.add_slice graph.thread_id w (MaybeConst.map (fun td -> unwrap_or_err "Invalid indexing in lvalue" e.span td.ld.w) total_offset_le) len graph.wires in
           graph.wires <- wire';
           let new_td = match total_offset_le with
             | MaybeConst.NonConst td_offset -> Typing.merged_data graph (Some w') dt' ctx.current [td'.ld; td_offset.ld]
             | MaybeConst.Const _ -> {ld = {td'.ld with w = Some w'; dtype = dt'}}
           in
-          (dt', off, le', w', new_td)
+          (dt', off, borrow_len, w', new_td)
         | Indirected (lval_inner, field_id) -> 
           let lval_info_inner = lvalue_info_of graph ci ctx e lval_inner in
           (
@@ -890,14 +891,15 @@ and construct_graphIR (graph : event_graph) (ci : cunit_info)
           (* total offset = inner offset + field offset *)
           let total_offset_le = MaybeConst.add_const field_offset_le (binop_td_const e.span Add) inner_le_nd in
           let off_i = MaybeConst.map_off total_offset_le in
-          let (off, le') = if off_i < 0 then (dynamic_index_warning reg_ident e.span; (0, len)) else (off_i, len) in
-          let (wi', new_w) = WireCollection.add_slice graph.thread_id w (MaybeConst.map (fun td -> unwrap_or_err "Invalid indexing in indirection" e.span td.ld.w) total_offset_le) le' graph.wires in
+          (* A run-time index borrows the whole register. *)
+          let (off, borrow_len) = if off_i < 0 then (dynamic_index_warning reg_ident e.span; (0, le)) else (off_i, len) in
+          let (wi', new_w) = WireCollection.add_slice graph.thread_id w (MaybeConst.map (fun td -> unwrap_or_err "Invalid indexing in indirection" e.span td.ld.w) total_offset_le) len graph.wires in
           graph.wires <- wi';
           let new_td = match total_offset_le with
             | MaybeConst.Const _ -> {ld = {td'.ld with w = Some new_w; dtype = new_dtype}}
             | MaybeConst.NonConst td_offset -> Typing.merged_data graph (Some new_w) new_dtype ctx.current [td'.ld; td_offset.ld]
           in
-          (new_dtype, off, le', new_w, new_td)
+          (new_dtype, off, borrow_len, new_w, new_td)
     in
     let full_sz = TypedefMap.data_type_size ci.typedefs ci.macro_defs r.d.d_type in
     let (_dt,off,le,_w,td'') = get_borrow_info 0 full_sz r.d.d_type w'' rlval td in

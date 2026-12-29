@@ -1,6 +1,40 @@
 open Lang
 open ErrorCollector
 
+(* Endpoints and registers of a process share one namespace. *)
+let check_duplicate_names proc_name (header : (string option * endpoint_def ast_node) list) (body : proc_def_body) =
+  let declared =
+    List.map (fun (file, (ep : endpoint_def ast_node)) -> (ep.d.name, false, file, ep.span)) header
+    @ List.concat_map (fun (ch : channel_def ast_node) ->
+        [(ch.d.endpoint_left, false, None, ch.span); (ch.d.endpoint_right, false, None, ch.span)]) body.channels
+    @ List.map (fun (reg : reg_def ast_node) -> (reg.d.name, true, None, reg.span)) body.regs in
+  let report name (reg1, file1, span1) (reg2, file2, span2) : unit =
+    let open Except in
+    if reg1 <> reg2 then
+      raise (TypeError [
+        Text (Printf.sprintf "`%s` names both an endpoint and a register in `%s`" name proc_name);
+        Label (file1, span1, Printf.sprintf "`%s` is an endpoint here" name);
+        Label (file2, span2, Printf.sprintf "`%s` is a register here" name);
+        Help "rename the endpoint or the register"])
+    else if span1 = span2 then
+      raise (TypeError [
+        Text (Printf.sprintf "both endpoints of a channel are named `%s` in `%s`" name proc_name);
+        Label (file1, span1, "the two endpoints need different names");
+        Help "rename one of the two endpoints"])
+    else
+      let kind = if reg1 then "register" else "endpoint" in
+      raise (TypeError [
+        Text (Printf.sprintf "%s `%s` is declared more than once in `%s`" kind name proc_name);
+        Label (file1, span1, "first declared here");
+        Label (file2, span2, "declared again here");
+        Help (Printf.sprintf "rename or remove one of the two %ss" kind)])
+  in
+  ignore (List.fold_left (fun seen (name, is_reg, file, span) ->
+    match Utils.StringMap.find_opt name seen with
+    | Some first -> report name first (is_reg, file, span); seen
+    | None -> Utils.StringMap.add name (is_reg, file, span) seen
+  ) Utils.StringMap.empty declared)
+
 (** Check AST for well-formedness *)
 let syntax_tree_precheck (_config : Config.compile_config) cunit =
   let open Except in
@@ -44,4 +78,9 @@ let syntax_tree_precheck (_config : Config.compile_config) cunit =
         check_dependent_msg msg1
       | _ -> ()
     ) cc.messages
-  ) cunit.channel_classes
+  ) cunit.channel_classes;
+  List.iter (fun (proc : proc_def) ->
+    match proc.body with
+    | Extern _ -> ()
+    | Native body -> check_duplicate_names proc.name (List.map (fun ep -> (None, ep)) proc.args) body
+  ) cunit.procs
