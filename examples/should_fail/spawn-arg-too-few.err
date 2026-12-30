@@ -1,0 +1,7 @@
+error: Type error:
+note: Invalid number of arguments for spawn of proc 'sub': expected 2, got 1.
+  --> should_fail/spawn-arg-too-few.anvil:16:11
+   |
+16 |     spawn sub(e_le);
+   |           ^^^^^^^^^
+

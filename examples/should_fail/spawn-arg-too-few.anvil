@@ -1,0 +1,22 @@
+chan ch {
+    left req : (logic[4]@#2)
+}
+
+proc sub(e : left ch, f : left ch) {
+    loop {
+        let v = recv e.req >>
+        dprint "Value = %d" (v);
+        cycle 2
+    }
+}
+
+proc spawn_arg_too_few() {
+    chan e_le -- e_ri : ch;
+    chan f_le -- f_ri : ch;
+    spawn sub(e_le);
+    loop {
+        send e_ri.req(4'd3) >>
+        send f_ri.req(4'd5) >>
+        cycle 2
+    }
+}

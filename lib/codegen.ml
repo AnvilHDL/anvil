@@ -91,9 +91,6 @@ let codegen_spawns printer (graphs : event_graph_collection) (g : proc_graph) =
       in
       List.concat_map msg_connections cc.messages
     in
-    let param_count = List.fold_left (fun acc p -> match p with Lang.SingleEp _ -> acc + 1 | Lang.IndexedEp (_,idx) -> acc + (Lang.calculate_array_index_concrete_size idx)) 0 spawn.d.params in
-    if List.length proc_other.messages.args <> param_count then
-      raise (Failure (Printf.sprintf "Invalid number of arguments for spawn of proc %s | Expected %d"  proc_other.name param_count));
     let clock_connections = if is_spawn_comb then [] else [".clk_i"; ".rst_ni"] in
     let message_connections =
       List.map2 endpoint_connections proc_other.messages.args (Lang.preprocess_ep_spawn_args spawn.d.params)

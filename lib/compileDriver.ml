@@ -43,9 +43,62 @@ let check_duplicate_procs cunits =
     ) cunit.procs
   ) (List.rev cunits)
 
+(** Number of endpoints a spawned process expects, i.e. the size of its declared
+    argument list. Endpoint arrays expand to one endpoint per instance, so this
+    mirrors how {!MessageCollection.create} expands the arguments of the process
+    being spawned. *)
+let spawn_required_endpoint_count (proc : Lang.proc_def) (compile_params : Lang.param_value list) =
+  let rec dimm_size = function
+    | Lang.OneDimmension n -> n
+    | Lang.MultiDimmension (n, rest) -> n * dimm_size rest
+  in
+  List.fold_left (fun acc (arg : Lang.endpoint_def Lang.ast_node) ->
+    match arg.d.num_instances with
+    | None -> acc + 1
+    | Some dimm ->
+      acc + dimm_size (ParamConcretise.concretise_array_dimm proc.name proc.params compile_params dimm)
+  ) 0 proc.args
+
+(** Number of endpoints actually passed to a spawn, with indexed and ranged
+    arguments expanded. *)
+let spawn_passed_endpoint_count (spawn : Lang.spawn_def) =
+  List.length (Lang.preprocess_ep_spawn_args spawn.params)
+
+(** Reject spawns that pass the wrong number of endpoints, reporting the spawn's
+    own span. This runs in the check phase so that [-just-check] catches it as
+    well, instead of failing later during code generation. *)
+let check_spawn_args cunits =
+  let procs = List.concat_map (fun (file_name, (cunit : Lang.compilation_unit)) ->
+    List.map (fun (proc : Lang.proc_def) -> (file_name, proc)) cunit.procs
+  ) cunits in
+  let proc_table = List.map (fun ((_, proc) : string * Lang.proc_def) -> (proc.name, proc)) procs in
+  List.iter (fun (file_name, (proc : Lang.proc_def)) ->
+    match proc.body with
+    | Lang.Extern _ -> ()
+    | Lang.Native body ->
+      List.iter (fun (spawn : Lang.spawn_def Lang.ast_node) ->
+        match List.assoc_opt spawn.d.proc proc_table with
+        | None -> () (* an undefined process is reported when the graph is built *)
+        | Some spawned_proc ->
+          if List.length spawn.d.compile_params = List.length spawned_proc.params then (
+            let required = spawn_required_endpoint_count spawned_proc spawn.d.compile_params in
+            let passed = spawn_passed_endpoint_count spawn.d in
+            if required <> passed then
+              raise_compile_error None Except.[
+                Text "Type error:";
+                Text (Printf.sprintf
+                  "Invalid number of arguments for spawn of proc '%s': expected %d, got %d."
+                  spawned_proc.name required passed);
+                codespan_in file_name spawn.span;
+              ]
+          )
+      ) body.spawns
+  ) procs
+
 (** Performs type and lifetime checks, and returns the graph collection queue *)
 let _check config cunits =
   check_duplicate_procs cunits;
+  check_spawn_args cunits;
 
   (* collect all channel class and type definitions *)
   let all_channel_classes = List.concat_map (fun (_, cunit) -> let open Lang in cunit.channel_classes) cunits in
